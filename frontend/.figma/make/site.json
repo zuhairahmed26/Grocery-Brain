@@ -1,0 +1,10 @@
+{
+  "description": "An AI-powered operations platform for grocery teams to monitor inventory, forecast product demand, manage replenishment, and oversee approvals with clear audit trails.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

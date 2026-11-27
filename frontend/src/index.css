@@ -1,0 +1,91 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;450;500;550;600;650;700&display=swap');
+@import 'tailwindcss';
+
+@theme {
+  --color-workspace: #090f16;
+  --color-sidebar: #091b1a;
+  --color-surface: #111c25;
+  --color-elevated: #1a2b36;
+  --color-inset: #0c151e;
+  --color-console: #0b191c;
+  --color-overlay: #02060b;
+  --color-stroke: #293d49;
+  --color-ink: #e7f1f2;
+  --color-soft: #c3d3db;
+  --color-muted: #a4b7bf;
+  --color-subtle: #8ba5b2;
+  --color-accent: #5ee9b0;
+  --color-ai: #67d7e8;
+  --color-warning: #f5c477;
+  --color-danger: #fb929e;
+  --color-positive: #102e29;
+  --color-positive-active: #174337;
+  --color-intelligence: #102c37;
+  --color-caution: #342b1d;
+  --color-negative: #35202a;
+  --color-primary: #087c60;
+  --color-primary-hover: #096c55;
+  --color-warning-action: #88551b;
+  --color-warning-action-hover: #744817;
+  --color-code: #a3e4c8;
+  --shadow-panel: 0 8px 28px #0000001a, inset 0 1px 0 #ffffff04;
+  --background-image-workspace-aurora: radial-gradient(ellipse at 88% 0%, #0d354328 0%, transparent 48%), radial-gradient(ellipse at 15% 55%, #0d39251a 0%, transparent 45%);
+  --background-image-panel-sheen: linear-gradient(130deg, #ffffff02, transparent 65%);
+}
+
+@keyframes gb-data-transfer {
+  to { stroke-dashoffset: -40; }
+}
+@layer utilities {
+  .gb-data-flow { animation: gb-data-transfer 1.8s linear infinite; }
+  @media (prefers-reduced-motion: reduce) {
+    .gb-data-flow { animation: none; }
+    .gb-flow-particle { display: none; }
+  }
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    background: var(--color-workspace);
+    color: var(--color-ink);
+    scrollbar-color: #35505d #0c151e;
+  }
+  body {
+    font-family: 'DM Sans', sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  button, select { cursor: pointer; }
+  input, select, textarea {
+    background-color: var(--color-inset);
+    color: var(--color-ink);
+    caret-color: var(--color-ai);
+  }
+  input::placeholder, textarea::placeholder {
+    color: var(--color-subtle);
+    opacity: 1;
+  }
+  option {
+    background-color: var(--color-surface);
+    color: var(--color-ink);
+  }
+  input[type='checkbox'] { accent-color: var(--color-accent); }
+  h1, h2, h3 { color: var(--color-ink); }
+  button, input, select { -webkit-tap-highlight-color: transparent; }
+  ::selection { background: #1b5d53; color: #eafff6; }
+  :where(a, button, input, select, textarea, summary, [role='button'], [role='tab']):focus-visible {
+    outline: 2px solid var(--color-ai);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      scroll-behavior: auto !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
