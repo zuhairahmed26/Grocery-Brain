@@ -1,0 +1,22 @@
+
+# Backend framework
+fastapi
+uvicorn[standard]
+
+# Environment and configuration
+python-dotenv
+pydantic-settings
+
+# LLM integration
+cohere
+
+# Database integration
+supabase
+
+# Data processing and machine learning
+pandas
+numpy
+scikit-learn
+
+# HTTP requests
+httpx
