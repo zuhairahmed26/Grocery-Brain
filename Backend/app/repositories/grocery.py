@@ -22,11 +22,27 @@ class GroceryRepository:
     def list_profiles(self) -> list[dict[str, Any]]:
         return self.user_client.table("profiles").select("id,email,display_name,role,created_at").order("created_at").execute().data
 
-    def set_profile_role(self, user_id: str, role: str) -> dict[str, Any]:
+    def set_profile_role(self, user_id: str, role: str, actor_id: str | None = None) -> dict[str, Any]:
         result = self._privileged().table("profiles").update({"role": role, "updated_at": datetime.now(timezone.utc).isoformat()}).eq("id", user_id).execute()
         if not result.data:
             raise LookupError("Profile not found")
+        if actor_id is not None:
+            self.record_audit_event(
+                actor_id=actor_id, event_type="profile.role_updated",
+                entity_type="profile", entity_id=user_id,
+                description="Updated application user role", metadata={"role": role},
+            )
         return result.data[0]
+
+    def record_audit_event(self, *, actor_id: str, event_type: str, entity_type: str,
+                           entity_id: str | None, description: str,
+                           metadata: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Write an explicit actor-attributed event for actions outside row triggers."""
+        return self._privileged().table("audit_events").insert({
+            "user_id": actor_id, "event_type": event_type, "entity_type": entity_type,
+            "entity_id": entity_id, "description": description,
+            "metadata": metadata or {},
+        }).execute().data[0]
 
     def create_product(self, values: dict[str, Any]) -> dict[str, Any]:
         values = dict(values)
@@ -114,6 +130,81 @@ class GroceryRepository:
         if status:
             query = query.eq("status", status)
         return query.execute().data
+
+    def dashboard_metrics(self, expiry_days: int | None, start: datetime | None = None,
+                          end: datetime | None = None) -> dict[str, Any]:
+        return self.user_client.rpc("grocerybrain_dashboard_metrics", {
+            "p_expiry_days": expiry_days,
+            "p_start": start.isoformat() if start else None,
+            "p_end": end.isoformat() if end else None,
+        }).execute().data
+
+    def sales_transactions(self, *, start: datetime | None, end: datetime | None,
+                           product_id: str | None, category_id: str | None,
+                           limit: int, offset: int) -> list[dict[str, Any]]:
+        internal_product_id = None
+        if product_id:
+            product = self.get_product(product_id)
+            if product is None:
+                return []
+            internal_product_id = product["id"]
+        result = self.user_client.rpc("grocerybrain_sales_transactions", {
+            "p_start": start.isoformat() if start else None,
+            "p_end": end.isoformat() if end else None,
+            "p_product_id": internal_product_id,
+            "p_category_id": category_id,
+            "p_limit": limit,
+            "p_offset": offset,
+        }).execute()
+        return result.data or []
+
+    def sales_analytics(self, *, start: datetime | None, end: datetime | None) -> dict[str, Any]:
+        result = self.user_client.rpc("grocerybrain_sales_analytics", {
+            "p_start": start.isoformat() if start else None,
+            "p_end": end.isoformat() if end else None,
+        }).execute()
+        return result.data
+
+    def list_audit_events(self, *, limit: int, offset: int, event_type: str | None,
+                          start: datetime | None, end: datetime | None) -> list[dict[str, Any]]:
+        query = self.user_client.table("audit_events").select("*").order("created_at", desc=True)
+        if event_type:
+            query = query.eq("event_type", event_type)
+        if start:
+            query = query.gte("created_at", start.isoformat())
+        if end:
+            query = query.lte("created_at", end.isoformat())
+        return query.range(offset, offset + limit - 1).execute().data
+
+    def list_notifications(self, *, limit: int, offset: int, unread_only: bool) -> list[dict[str, Any]]:
+        query = self.user_client.table("notifications").select("*").order("created_at", desc=True)
+        if unread_only:
+            query = query.is_("read_at", "null")
+        return query.range(offset, offset + limit - 1).execute().data
+
+    def mark_notification_read(self, notification_id: str) -> dict[str, Any]:
+        result = self.user_client.table("notifications").update({
+            "read_at": datetime.now(timezone.utc).isoformat(),
+        }).eq("id", notification_id).execute()
+        if not result.data:
+            raise LookupError("Notification not found")
+        return result.data[0]
+
+    def get_store_settings(self) -> dict[str, Any] | None:
+        result = self.user_client.table("store_settings").select("*").eq("id", True).limit(1).execute()
+        return result.data[0] if result.data else None
+
+    def update_store_settings(self, values: dict[str, Any], actor_id: str) -> dict[str, Any]:
+        payload = dict(values)
+        payload.update({"id": True, "updated_by": actor_id,
+                        "updated_at": datetime.now(timezone.utc).isoformat()})
+        existing = self.get_store_settings()
+        query = self.user_client.table("store_settings")
+        result = (query.update(payload).eq("id", True).execute() if existing
+                  else query.insert(payload).execute())
+        if not result.data:
+            raise RuntimeError("Settings update returned no row")
+        return result.data[0]
 
     def update_recommendation(self, recommendation_id: str, values: dict[str, Any]) -> dict[str, Any]:
         result = self._privileged().table("replenishment_recommendations").update(values).eq("id", recommendation_id).execute()

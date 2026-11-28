@@ -12,6 +12,7 @@ from app.core.security import AdminUser, AuthenticatedUser, CurrentUser, Invento
 from app.repositories.grocery import GroceryRepository
 from app.schemas.core import (ProductCreate, ProductPatch, PurchaseOrderCreate, PurchaseOrderDecision, RoleUpdate,
                               RecommendationRequest, Role, SalesTransactionInput, StockChange)
+from app.schemas.platform import ForecastOperationResponse
 from app.services import forecasting, inventory, replenishment
 from app.services.supabase_client import service_client
 
@@ -40,7 +41,7 @@ def translate_error(exc: Exception) -> HTTPException:
 
 @router.get("/auth/me")
 def profile(user: AuthenticatedUser):
-    return {"id": user.id, "email": user.email, "role": user.role}
+    return {"id": user.id, "email": user.email, "display_name": user.display_name, "role": user.role}
 
 
 @router.get("/auth/users")
@@ -51,7 +52,8 @@ def list_users(user: AdminUser):
 @router.patch("/auth/users/{user_id}/role")
 def set_user_role(user_id: str, payload: RoleUpdate, user: AdminUser):
     try:
-        return request_repository(user, privileged_roles=(Role.ADMIN,)).set_profile_role(user_id, payload.role.value)
+        return request_repository(user, privileged_roles=(Role.ADMIN,)).set_profile_role(
+            user_id, payload.role.value, actor_id=user.id)
     except Exception as exc:
         raise translate_error(exc) from exc
 
@@ -138,27 +140,55 @@ def forecast_feasibility(user: InventoryUser):
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Unable to inspect configured dataset") from exc
 
 
-@router.get("/forecasts/{product_id}")
+def _calculate_forecast(product_id: str, user: CurrentUser):
+    repo = request_repository(user)
+    rows = repo.sales_for_product(product_id, None, None)
+    daily_totals: dict[date, float] = {}
+    for row in rows:
+        transaction = row.get("sales_transactions") or {}
+        sold_at = transaction.get("sold_at")
+        if sold_at:
+            day = date.fromisoformat(sold_at[:10])
+            daily_totals[day] = daily_totals.get(day, 0) + float(row["quantity"])
+    evaluation = forecasting.evaluate_naive_time_baseline(list(daily_totals.items()))
+    product = inventory.product_lookup(product_id, repo)
+    forecast = {
+        "product_id": product["product_id"], "predicted_demand": evaluation["next_prediction"],
+        "horizon": "next observation (daily grain assumed)", "model_name": evaluation["model"],
+        "metrics": evaluation,
+        "limitation": "A naive historical baseline is returned; confidence intervals are unavailable.",
+    }
+    return forecast, evaluation
+
+
+@router.get("/forecasts/{product_id}", response_model=ForecastOperationResponse)
 def predict_demand(product_id: str, user: InventoryUser):
+    """Calculate an ephemeral forecast; repeated GET requests never create rows."""
     try:
+        forecast, evaluation = _calculate_forecast(product_id, user)
+        return {"forecast": forecast, "evaluation": evaluation, "persisted": False}
+    except Exception as exc:
+        raise translate_error(exc) from exc
+
+
+@router.post("/forecasts/{product_id}", response_model=ForecastOperationResponse, status_code=status.HTTP_201_CREATED)
+def create_forecast(product_id: str, user: InventoryUser):
+    """Calculate and persist a forecast explicitly through a write operation."""
+    try:
+        forecast, evaluation = _calculate_forecast(product_id, user)
         repo = request_repository(user, privileged_roles=(Role.ADMIN, Role.MANAGER, Role.STAFF))
-        rows = repo.sales_for_product(product_id, None, None)
-        daily_totals: dict[date, float] = {}
-        for row in rows:
-            transaction = row.get("sales_transactions") or {}
-            sold_at = transaction.get("sold_at")
-            if sold_at:
-                day = date.fromisoformat(sold_at[:10])
-                daily_totals[day] = daily_totals.get(day, 0) + float(row["quantity"])
-        evaluation = forecasting.evaluate_naive_time_baseline(list(daily_totals.items()))
+        product = repo.get_product(product_id)
+        if product is None:
+            raise LookupError("Product not found")
         record = repo.save_forecast({
-            "product_id": inventory.product_lookup(product_id, repo)["id"],
-            "predicted_demand": evaluation["next_prediction"],
-            "horizon": "next observation (daily grain assumed)",
-            "model_name": evaluation["model"], "metrics": evaluation,
+            "product_id": product["id"],
+            "predicted_demand": forecast["predicted_demand"], "horizon": forecast["horizon"],
+            "model_name": forecast["model_name"], "metrics": evaluation,
             "created_by": user.id,
         })
-        return {"forecast": record, "evaluation": evaluation}
+        record["product_id"] = product_id
+        record["limitation"] = forecast.get("limitation")
+        return {"forecast": record, "evaluation": evaluation, "persisted": True}
     except Exception as exc:
         raise translate_error(exc) from exc
 
@@ -214,8 +244,19 @@ def reject_order(order_id: str, payload: PurchaseOrderDecision, user: ManagerUse
 
 @router.post("/replenishment/purchase-orders/{order_id}/execute")
 def execute_order(order_id: str, user: ManagerUser):
+    repo = None
     try:
         repo = request_repository(user, privileged_roles=(Role.ADMIN, Role.MANAGER))
         return replenishment.execute_purchase_order(order_id, user.id, repo=repo)
     except Exception as exc:
+        if repo is not None:
+            try:
+                repo.record_audit_event(
+                    actor_id=user.id, event_type="purchase_order.execution_attempt_failed",
+                    entity_type="purchase_order", entity_id=order_id,
+                    description="Authorized purchase-order execution attempt did not complete",
+                    metadata={"outcome": "failed"},
+                )
+            except Exception:
+                pass
         raise translate_error(exc) from exc

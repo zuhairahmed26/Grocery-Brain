@@ -9,7 +9,9 @@ from app.repositories.grocery import GroceryRepository
 
 
 def calculate_reorder(product: dict, predicted_demand: Optional[float] = None,
-                      lead_time_days: Optional[int] = None, safety_stock: Optional[int] = None) -> dict:
+                      lead_time_days: Optional[int] = None, safety_stock: Optional[int] = None,
+                      minimum_order_quantity: int | None = None,
+                      approval_cost_threshold: float | None = None) -> dict:
     stock = int(product["stock_quantity"])
     threshold = int(product["reorder_level"])
     base_qty = int(product["reorder_quantity"])
@@ -27,7 +29,7 @@ def calculate_reorder(product: dict, predicted_demand: Optional[float] = None,
     else:
         target = max(threshold, int(predicted_demand or 0)) + safety
         quantity = max(base_qty, target - stock)
-        quantity = max(quantity, settings.minimum_order_quantity)
+        quantity = max(quantity, settings.minimum_order_quantity if minimum_order_quantity is None else minimum_order_quantity)
         reasons.append(f"Proposed quantity is max(source reorder quantity {base_qty}, target {target} − stock {stock}).")
         if lead_time_days is not None:
             reasons.append(f"Lead time of {lead_time_days} day(s) was recorded; no dated demand rate exists to scale it.")
@@ -35,7 +37,8 @@ def calculate_reorder(product: dict, predicted_demand: Optional[float] = None,
             reasons.append("No forecast supplied; source reorder quantity and threshold were used.")
     unit_price = float(product["unit_price"])
     estimated_cost = round(quantity * unit_price, 2)
-    if quantity > 0 and estimated_cost >= settings.approval_cost_threshold:
+    approval_threshold = settings.approval_cost_threshold if approval_cost_threshold is None else approval_cost_threshold
+    if quantity > 0 and estimated_cost >= approval_threshold:
         reasons.append("The provisional value estimate meets the configured high-value review threshold.")
     return {"product_id": product["product_id"], "current_stock": stock,
             "reorder_level": threshold, "recommended_quantity": quantity,
@@ -64,7 +67,12 @@ def create_recommendation(product_id: str, actor_id: str, predicted_demand: Opti
     product = repo.get_product(product_id)
     if product is None:
         raise LookupError("Product not found")
-    proposal = calculate_reorder(product, predicted_demand, lead_time_days, safety_stock)
+    store_settings = repo.get_store_settings() or {}
+    resolved_safety = safety_stock if safety_stock is not None else store_settings.get("safety_stock_units")
+    minimum_order_quantity = store_settings.get("minimum_order_quantity")
+    approval_cost_threshold = store_settings.get("approval_cost_threshold")
+    proposal = calculate_reorder(product, predicted_demand, lead_time_days, resolved_safety,
+        minimum_order_quantity, float(approval_cost_threshold) if approval_cost_threshold is not None else None)
     validation = validate_recommendation(product, proposal)
     if not validation["valid"]:
         raise ValueError("Recommendation failed validation: " + "; ".join(validation["issues"]))
@@ -73,10 +81,13 @@ def create_recommendation(product_id: str, actor_id: str, predicted_demand: Opti
     saved = repo.save_recommendation({
         "product_id": product["id"], "recommended_quantity": proposal["recommended_quantity"],
         "estimated_cost": proposal["estimated_cost"], "reasoning": proposal["reasoning"],
-        "predicted_demand": predicted_demand, "safety_stock": settings.safety_stock_units if safety_stock is None else safety_stock,
+        "predicted_demand": predicted_demand,
+        "safety_stock": settings.safety_stock_units if resolved_safety is None else resolved_safety,
         "calculation_inputs": {"current_stock": proposal["current_stock"],
                                "reorder_level": proposal["reorder_level"],
-                               "lead_time_days": lead_time_days},
+                               "lead_time_days": lead_time_days,
+                               "minimum_order_quantity": minimum_order_quantity or settings.minimum_order_quantity,
+                               "approval_cost_threshold": approval_cost_threshold or settings.approval_cost_threshold},
         "status": "pending_approval",
         "requires_approval": True,
         "created_by": actor_id,

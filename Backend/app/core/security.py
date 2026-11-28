@@ -23,6 +23,7 @@ class CurrentUser:
     role: Role
     db_client: Optional[Client] = field(default=None, repr=False, compare=False)
     access_token: Optional[str] = field(default=None, repr=False, compare=False)
+    display_name: Optional[str] = None
 
 
 def authenticate_user(
@@ -55,6 +56,7 @@ def authenticate_user(
     return CurrentUser(
         id=str(auth_user.id), email=auth_user.email, role=role,
         db_client=user_client, access_token=credentials.credentials,
+        display_name=profile.get("display_name"),
     )
 
 
