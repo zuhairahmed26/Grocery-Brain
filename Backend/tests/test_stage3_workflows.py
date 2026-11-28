@@ -173,12 +173,13 @@ class WorkflowRunStatusTests(unittest.TestCase):
         service = WorkflowRunService(orchestrator=orchestrator, store=store)
         owner = CurrentUser("user-owner", None, Role.STAFF, object(), access_token="unit-test-jwt")
         other = CurrentUser("user-other", None, Role.ADMIN, object())
-        record = service.schedule(owner)
+        request = GroceryCrewRequest(product_ids=["SKU1"])
+        record = service.schedule(owner, request)
         self.assertEqual(record.status, "queued")
         self.assertIsNone(record.started_at)
         with patch("app.services.workflow_runs.create_user_client", return_value=object()), \
              patch("app.services.workflow_runs.close_user_client"):
-            service.execute_in_background(record.workflow_id, owner, GroceryCrewRequest(product_ids=["SKU1"]))
+            service.execute_in_background(record.workflow_id, owner, request)
         record = service.get(record.workflow_id, owner)
         self.assertEqual(record.status, "succeeded")
         self.assertEqual(record.last_completed_task, "procurement_preparation")
@@ -194,7 +195,7 @@ class WorkflowRunStatusTests(unittest.TestCase):
 
         service = WorkflowRunService(orchestrator=FailingOrchestrator(), store=WorkflowRunStore())
         user = CurrentUser("user-1", None, Role.STAFF, object(), access_token="unit-test-jwt")
-        record = service.schedule(user)
+        record = service.schedule(user, GroceryCrewRequest(product_ids=["SKU1"]))
         with patch("app.services.workflow_runs.create_user_client", return_value=object()), \
              patch("app.services.workflow_runs.close_user_client"):
             service.execute_in_background(record.workflow_id, user, GroceryCrewRequest(product_ids=["SKU1"]))

@@ -18,6 +18,7 @@ from app.schemas.crew import (
 from app.tasks.grocery_workflow import create_grocery_task_registry
 from app.crews.grocery_crew import GroceryCrewFactory
 from app.tools import business_tools
+from app.services.crewai_task_events import task_event_scope
 
 
 WORKFLOW_TIMEOUT_SECONDS = 300
@@ -46,6 +47,7 @@ class CrewOrchestrator:
         user: CurrentUser,
         request: GroceryCrewRequest,
         progress: ProgressCallback | None = None,
+        task_lifecycle: Callable[[str, str], None] | None = None,
     ) -> GroceryWorkflowResult:
         if user.role not in {Role.ADMIN, Role.MANAGER, Role.STAFF}:
             raise PermissionError("Authenticated GroceryBrain role required")
@@ -68,18 +70,23 @@ class CrewOrchestrator:
                 raise WorkflowBlockedError("Workflow execution exceeded its time limit")
             try:
                 self._validate_stage(task_key, output, request, user, completed)
-                completed[task_key] = output
-                partial = GroceryWorkflowResult.model_validate({
-                    fields_by_task[key]: value for key, value in completed.items()
-                })
-                if progress is not None:
-                    progress(task_key, partial)
             except WorkflowBlockedError:
+                if task_lifecycle is not None:
+                    task_lifecycle(task_key, "blocked")
                 raise
             except Exception:
+                if task_lifecycle is not None:
+                    task_lifecycle(task_key, "blocked")
                 raise WorkflowBlockedError(
                     "A task result failed validation; downstream work was stopped"
                 ) from None
+            completed[task_key] = output
+            partial = GroceryWorkflowResult.model_validate({
+                fields_by_task[key]: value for key, value in completed.items()
+            })
+            # Persistence failures remain execution failures, not business-validation blocks.
+            if progress is not None:
+                progress(task_key, partial)
 
         try:
             crew = self.crew_factory.build(
@@ -88,7 +95,15 @@ class CrewOrchestrator:
                 task_output_callback=accept_output,
                 deadline=deadline,
             )
-            crew.kickoff(inputs=request.model_dump(mode="json"))
+            tasks = getattr(crew, "tasks", None)
+            if task_lifecycle is None or tasks is None:
+                crew.kickoff(inputs=request.model_dump(mode="json"))
+            else:
+                event_scope = task_event_scope(tasks, [spec.key for spec in self.task_registry.specs], task_lifecycle)
+                with event_scope:
+                    crew.kickoff(inputs=request.model_dump(mode="json"))
+                if event_scope.errors:
+                    raise CrewOrchestrationError("Workflow task state could not be persisted") from None
         except (WorkflowBlockedError, PermissionError):
             raise
         except Exception:

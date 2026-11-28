@@ -257,10 +257,12 @@ class WorkflowRunView(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     workflow_id: UUID
-    status: Literal["queued", "running", "succeeded", "blocked", "failed"]
+    status: Literal["queued", "running", "succeeded", "blocked", "failed", "interrupted"]
+    workflow_type: str = "replenishment"
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+    updated_at: datetime | None = None
     last_completed_task: str | None
     result: GroceryWorkflowResult | None
     error: str | None
@@ -273,7 +275,7 @@ class WorkflowRunView(BaseModel):
             raise ValueError("Running workflows require a start timestamp")
         if self.status == "running" and self.finished_at is not None:
             raise ValueError("Running workflows cannot have a finish timestamp")
-        if self.status in {"succeeded", "blocked", "failed"} and self.finished_at is None:
+        if self.status in {"succeeded", "blocked", "failed", "interrupted"} and self.finished_at is None:
             raise ValueError("Terminal workflows require a finish timestamp")
         if self.status == "succeeded":
             if self.result is None or any(getattr(self.result, field) is None for field in (

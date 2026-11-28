@@ -20,7 +20,7 @@ def start_replenishment_workflow(
 ) -> WorkflowRunView:
     """Queue a bounded workflow and return a pollable owner-scoped run id."""
     try:
-        record = workflow_run_service.schedule(user)
+        record = workflow_run_service.schedule(user, payload)
         background_tasks.add_task(
             workflow_run_service.execute_in_background, record.workflow_id, user, payload
         )

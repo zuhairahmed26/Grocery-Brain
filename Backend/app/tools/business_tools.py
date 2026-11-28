@@ -50,8 +50,16 @@ def demand_prediction_tool(user: CurrentUser, product_id: str) -> dict:
 
 def reorder_calculation_tool(user: CurrentUser, product_id: str, predicted_demand: Optional[float] = None,
                              safety_stock: Optional[int] = None) -> dict:
-    product = inventory.product_lookup(product_id, _repository_for(user))
-    return replenishment.calculate_reorder(product, predicted_demand, safety_stock=safety_stock)
+    repo = _repository_for(user)
+    product = inventory.product_lookup(product_id, repo)
+    store_settings = repo.get_store_settings() or {}
+    resolved_safety = safety_stock if safety_stock is not None else store_settings.get("safety_stock_units")
+    threshold = store_settings.get("approval_cost_threshold")
+    return replenishment.calculate_reorder(
+        product, predicted_demand, safety_stock=resolved_safety,
+        minimum_order_quantity=store_settings.get("minimum_order_quantity"),
+        approval_cost_threshold=float(threshold) if threshold is not None else None,
+    )
 
 
 def recommendation_validation_tool(user: CurrentUser, product_id: str, proposal: dict) -> dict:
