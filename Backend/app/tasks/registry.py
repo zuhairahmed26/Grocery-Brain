@@ -20,6 +20,7 @@ class TaskSpec:
     description: str
     expected_output: str
     output_model: Type[BaseModel] | None = None
+    context_keys: tuple[str, ...] = ()
 
 
 class TaskRegistry:
@@ -39,6 +40,8 @@ class TaskRegistry:
             raise TaskRegistryError(f"Task references unknown agent key: {spec.agent_key}")
         if not spec.description.strip() or not spec.expected_output.strip():
             raise TaskRegistryError("Task description and expected output are required")
+        if spec.key in spec.context_keys:
+            raise TaskRegistryError("A task cannot depend on itself")
         self._specs[spec.key] = spec
 
     def build(self, agents: dict[str, Agent]) -> list[Task]:
@@ -49,12 +52,21 @@ class TaskRegistry:
             raise TaskRegistryError(f"Task agents are not registered: {sorted(missing_agents)}")
 
         tasks = []
+        built_by_key: dict[str, Task] = {}
         for spec in self._specs.values():
+            missing_context = set(spec.context_keys) - set(built_by_key)
+            if missing_context:
+                raise TaskRegistryError(
+                    f"Task dependencies must be registered earlier: {sorted(missing_context)}"
+                )
             options = {"output_pydantic": spec.output_model} if spec.output_model else {}
-            tasks.append(Task(
+            task = Task(
                 description=spec.description,
                 expected_output=spec.expected_output,
                 agent=agents[spec.agent_key],
+                context=[built_by_key[key] for key in spec.context_keys],
                 **options,
-            ))
+            )
+            tasks.append(task)
+            built_by_key[spec.key] = task
         return tasks

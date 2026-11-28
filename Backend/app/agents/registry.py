@@ -56,9 +56,11 @@ AGENT_PROFILES: tuple[AgentProfile, ...] = (
     AgentProfile(
         key="procurement",
         role="Procurement Coordinator",
-        goal="Prepare purchase-order drafts and report their approval state.",
-        backstory="You never approve or execute a purchase; a Manager or Admin must do so.",
-        tool_keys=("purchase_order_creation", "approval_status"),
+        goal="Prepare validated replenishment information for human approval.",
+        backstory="You prepare review packets only and never create, approve, or execute a purchase order.",
+        # Stage 2 prepares structured approval packets only. Database-writing PO
+        # creation remains in the protected backend workflow, outside LLM tools.
+        tool_keys=(),
     ),
 )
 

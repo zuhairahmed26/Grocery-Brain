@@ -2,23 +2,34 @@
 
 import json
 from dataclasses import dataclass
+from datetime import date
 from typing import Any, Callable, Type
 
 from crewai.tools import BaseTool
-from pydantic import BaseModel, Field, PrivateAttr
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from app.core.security import CurrentUser
 from app.schemas.core import Role
 from app.tools import business_tools
 
 
-class ProductIdArgs(BaseModel):
+class StrictToolArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ProductIdArgs(StrictToolArgs):
     product_id: str = Field(min_length=1)
 
 
 class SalesAnalysisArgs(ProductIdArgs):
-    start: str | None = None
-    end: str | None = None
+    start: date | None = None
+    end: date | None = None
+
+    @model_validator(mode="after")
+    def date_order_is_valid(self):
+        if self.start is not None and self.end is not None and self.start > self.end:
+            raise ValueError("start must be on or before end")
+        return self
 
 
 class DemandPredictionArgs(ProductIdArgs):
@@ -38,11 +49,11 @@ class RecommendationCreationArgs(ProductIdArgs):
     predicted_demand: float | None = Field(default=None, ge=0)
 
 
-class RecommendationIdArgs(BaseModel):
+class RecommendationIdArgs(StrictToolArgs):
     recommendation_id: str = Field(min_length=1)
 
 
-class OrderIdArgs(BaseModel):
+class OrderIdArgs(StrictToolArgs):
     order_id: str = Field(min_length=1)
 
 
@@ -104,8 +115,13 @@ class BoundBusinessTool(BaseTool):
     args_schema: Type[BaseModel]
     _handler: Callable[..., Any] = PrivateAttr()
     _user: CurrentUser = PrivateAttr()
+    _allowed_roles: frozenset[Role] = PrivateAttr()
 
     def __init__(self, *, user: CurrentUser, definition: BusinessToolDefinition):
+        if user.db_client is None:
+            raise PermissionError("Authenticated user database context is required for agent tools")
+        if user.role not in definition.allowed_roles:
+            raise PermissionError("User role is not authorized for this tool")
         super().__init__(
             name=definition.key,
             description=definition.description,
@@ -113,12 +129,19 @@ class BoundBusinessTool(BaseTool):
         )
         self._user = user
         self._handler = definition.handler
+        self._allowed_roles = definition.allowed_roles
 
     def _run(self, **kwargs: Any) -> str:
-        result = self._handler(self._user, **kwargs)
-        if isinstance(result, BaseModel):
-            result = result.model_dump(mode="json")
-        return json.dumps(result, default=str, ensure_ascii=False)
+        if self._user.db_client is None or self._user.role not in self._allowed_roles:
+            raise RuntimeError("Tool authorization failed")
+        try:
+            validated = self.args_schema.model_validate(kwargs)
+            result = self._handler(self._user, **validated.model_dump(mode="python"))
+            if isinstance(result, BaseModel):
+                result = result.model_dump(mode="json")
+            return json.dumps(result, default=str, ensure_ascii=False)
+        except Exception:
+            raise RuntimeError("Business tool failed; input or data may be unavailable") from None
 
 
 def build_business_tools(
@@ -130,7 +153,7 @@ def build_business_tools(
         raise PermissionError("Authenticated user database context is required for agent tools")
     unknown = set(tool_keys) - BUSINESS_TOOL_DEFINITIONS.keys()
     if unknown:
-        raise ValueError(f"Unknown GroceryBrain business tool keys: {sorted(unknown)}")
+        raise ValueError("Unknown GroceryBrain business tool key requested")
 
     tools = []
     for key in tool_keys:
