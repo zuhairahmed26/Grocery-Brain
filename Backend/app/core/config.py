@@ -17,6 +17,16 @@ class Settings(BaseSettings):
     cohere_model: str = Field(min_length=1)
     supabase_url: str = Field(min_length=1)
     supabase_key: SecretStr = Field(min_length=1)
+    supabase_publishable_key: SecretStr = Field(min_length=1)
+    dataset_path: Path = BACKEND_DIR.parent / "Grocery_Inventory_and_Sales_Dataset.csv"
+    safety_stock_units: int = Field(default=0, ge=0)
+    minimum_order_quantity: int = Field(default=1, ge=1)
+    approval_cost_threshold: float = Field(default=1000.0, gt=0)
+    frontend_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8443"
+
+    @property
+    def cors_origins(self) -> list[str]:
+        return [origin.strip() for origin in self.frontend_origins.split(",") if origin.strip()]
 
     model_config = SettingsConfigDict(
         env_file=BACKEND_DIR / ".env",

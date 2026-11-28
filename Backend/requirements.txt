@@ -3,6 +3,9 @@
 fastapi
 uvicorn[standard]
 
+# Agent orchestration (Cohere through CrewAI's LiteLLM adapter)
+crewai[litellm]==1.15.45
+
 # Environment and configuration
 python-dotenv
 pydantic-settings
