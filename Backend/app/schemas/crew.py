@@ -1,8 +1,13 @@
 """Validated boundary contracts for future CrewAI grocery workflows."""
 
-from typing import Literal
+from datetime import date, datetime
+from typing import Annotated, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+ProductIdentifier = Annotated[str, Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9._-]+$")]
 
 
 class GroceryCrewRequest(BaseModel):
@@ -10,7 +15,13 @@ class GroceryCrewRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    product_ids: list[str] = Field(min_length=1, max_length=100)
+    product_ids: list[ProductIdentifier] = Field(min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def product_identifiers_are_unique(self):
+        if len(self.product_ids) != len(set(self.product_ids)):
+            raise ValueError("product_ids must not contain duplicates")
+        return self
 
 
 class RecommendationDraft(BaseModel):
@@ -73,8 +84,8 @@ class SalesProductSummary(BaseModel):
     transaction_lines: int = Field(ge=0)
     units_sold: float = Field(ge=0)
     gross_sales: float = Field(ge=0)
-    period_start: str | None = None
-    period_end: str | None = None
+    period_start: date | None = None
+    period_end: date | None = None
     trend_observations: list[str]
 
 
@@ -228,4 +239,47 @@ class ProcurementTaskOutput(BaseModel):
             raise ValueError("Each validated proposal may have only one procurement preparation")
         if self.awaiting_human_approval != bool(self.preparations):
             raise ValueError("Human approval is pending exactly when preparations exist")
+        return self
+
+
+class GroceryWorkflowResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    inventory: InventoryTaskOutput | None = None
+    sales_analysis: SalesAnalysisTaskOutput | None = None
+    forecasting: ForecastingTaskOutput | None = None
+    decision: DecisionTaskOutput | None = None
+    validation: ValidationTaskOutput | None = None
+    procurement: ProcurementTaskOutput | None = None
+
+
+class WorkflowRunView(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    workflow_id: UUID
+    status: Literal["queued", "running", "succeeded", "blocked", "failed"]
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+    last_completed_task: str | None
+    result: GroceryWorkflowResult | None
+    error: str | None
+
+    @model_validator(mode="after")
+    def terminal_state_has_finish_time(self):
+        if self.status == "queued" and (self.started_at is not None or self.finished_at is not None):
+            raise ValueError("Queued workflows cannot have start or finish timestamps")
+        if self.status == "running" and self.started_at is None:
+            raise ValueError("Running workflows require a start timestamp")
+        if self.status == "running" and self.finished_at is not None:
+            raise ValueError("Running workflows cannot have a finish timestamp")
+        if self.status in {"succeeded", "blocked", "failed"} and self.finished_at is None:
+            raise ValueError("Terminal workflows require a finish timestamp")
+        if self.status == "succeeded":
+            if self.result is None or any(getattr(self.result, field) is None for field in (
+                "inventory", "sales_analysis", "forecasting", "decision", "validation", "procurement"
+            )):
+                raise ValueError("Successful workflows require all six task results")
+            if self.error is not None:
+                raise ValueError("Successful workflows cannot contain an error")
         return self

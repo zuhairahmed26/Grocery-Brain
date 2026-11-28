@@ -85,7 +85,8 @@ def register_agents(
             llm=llm,
             tools=list(configured_tools.get(profile.key, ())),
             allow_delegation=False,
-            max_iter=4,
+            max_iter=3,
+            max_execution_time=45,
             verbose=False,
         )
         for profile in AGENT_PROFILES

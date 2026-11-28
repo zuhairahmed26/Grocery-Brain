@@ -4,7 +4,7 @@ FastAPI foundation and Phase 3 core services for the single GroceryBrain busines
 
 ## Local setup
 
-CrewAI requires Python 3.10–3.13. The original Phase 3 environment may use an older Python version, so create a separate environment when needed (do not install globally):
+Use the project's single supported backend environment: Python 3.12 in `.venv-crewai`. Do not install backend packages globally. From `Backend/`, create the environment if it does not exist, activate it, and install the declared dependencies:
 
 ```powershell
 py -3.12 -m venv .venv-crewai
@@ -12,16 +12,17 @@ py -3.12 -m venv .venv-crewai
 python -m pip install -r requirements.txt
 ```
 
-Run from `Backend/` using a compatible virtual environment:
+Start the API from `Backend/` with the active `.venv-crewai` environment:
 
 ```powershell
-.\.venv\Scripts\Activate.ps1
 uvicorn app.main:app --reload
 ```
 
 Copy `.env.example` to `.env` and configure the Supabase project URL, server-only secret key, publishable key, and Cohere key/model. Never expose `SUPABASE_KEY`, `SUPABASE_PUBLISHABLE_KEY`, or `COHERE_API_KEY` in the React application. `SUPABASE_KEY` initializes a backend-only privileged client. For each authenticated request, Supabase Auth validates the user's access token and the backend creates a request-scoped client using `SUPABASE_PUBLISHABLE_KEY`, forwarding that JWT to PostgREST for RLS evaluation and profile-role lookup.
 
-The CrewAI adapter reuses `COHERE_API_KEY` and `COHERE_MODEL` through LiteLLM's Cohere Chat provider. Initialization does not call Cohere. Stage 2 registers six typed tasks in inventory, sales, forecasting, decision, validation, and procurement-preparation order, with each task receiving only its declared upstream task outputs. The task definitions are available for construction and validation, but the orchestration service explicitly blocks all LLM-driven execution until a later stage. Existing Phase 3 business functions are exposed through per-user CrewAI tool wrappers; the authenticated request user and database client are bound outside the LLM-visible argument schema, role allowlists are enforced at binding and invocation, and tool errors are sanitized. Procurement currently receives no tools, so agents cannot create, approve, or execute purchase orders. Authorized human approval and execution remain in protected Phase 3 API workflows.
+The CrewAI adapter reuses `COHERE_API_KEY` and `COHERE_MODEL` through LiteLLM's Cohere Chat provider. It uses a 25-second provider timeout, bounded output tokens, no provider retries, and agents have bounded iterations/execution time. The six tasks run sequentially in inventory, sales, forecasting, decision, validation, and procurement-preparation order; task outputs are Pydantic validated before downstream execution. Recommendation validation is independently checked through the existing deterministic Phase 3 service before procurement preparation. Procurement has no tools and cannot create, approve, or execute purchase orders. Human approval and execution remain in protected Phase 3 API workflows.
+
+Authenticated users can submit `POST /api/v1/agents/replenishment-workflows` and poll `GET /api/v1/agents/replenishment-workflows/{workflow_id}` for progress and results. Runs execute in a bounded in-process background worker using a fresh publishable-key Supabase client with the verified user's JWT; the JWT and database client are not sent to Cohere. Workflow status/results are owner-scoped and held in process memory with a bounded retention limit, so they are lost on restart and are not shared between multiple backend workers. No workflow-status migration is included.
 
 User signup/sign-in is provided by Supabase Auth. An Auth user trigger creates a `staff` profile by default. After the first user signs up, promote the initial administrator once in Supabase SQL Editor:
 
@@ -69,6 +70,6 @@ Run the test suite without network calls or database mutations:
 python -m unittest discover -s tests -v
 ```
 
-The current tests cover service calculations, temporal split behavior, API smoke responses through in-process ASGI transport, unauthenticated access rejection, CrewAI task ordering/contracts, tool authorization and binding, and disabled orchestration behavior. Ordinary tests make no Cohere requests and create no database records. Live Supabase connectivity, RLS behavior, and database RPC transitions require the migration and project credentials; verify those in a configured Supabase environment before deployment.
+The current tests cover service calculations, temporal split behavior, unauthenticated access rejection, CrewAI task ordering/contracts, tool authorization and binding, and workflow status/execution behavior with mocked integrations. Ordinary tests make no Cohere requests and create no database records. Live Supabase connectivity, RLS behavior, database RPC transitions, and end-to-end multi-agent results require project credentials and data; verify those in a configured Supabase environment before deployment.
 
 The read-only live RLS test in `tests/test_supabase_security.py` can be enabled by setting `SUPABASE_RLS_TEST_USER_JWT`, `SUPABASE_RLS_TEST_USER_ID`, and `SUPABASE_RLS_TEST_OTHER_PROFILE_ID` in the test process. Use a non-admin account and an existing different profile; the test performs only profile `SELECT` requests and verifies the second profile is hidden by RLS. Keep the test JWT out of source control and logs.

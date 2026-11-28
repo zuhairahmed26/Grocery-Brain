@@ -22,6 +22,7 @@ class CurrentUser:
     email: Optional[str]
     role: Role
     db_client: Optional[Client] = field(default=None, repr=False, compare=False)
+    access_token: Optional[str] = field(default=None, repr=False, compare=False)
 
 
 def authenticate_user(
@@ -51,7 +52,10 @@ def authenticate_user(
         if user_client is not None:
             close_user_client(user_client)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or inactive access token") from exc
-    return CurrentUser(id=str(auth_user.id), email=auth_user.email, role=role, db_client=user_client)
+    return CurrentUser(
+        id=str(auth_user.id), email=auth_user.email, role=role,
+        db_client=user_client, access_token=credentials.credentials,
+    )
 
 
 def get_current_user(

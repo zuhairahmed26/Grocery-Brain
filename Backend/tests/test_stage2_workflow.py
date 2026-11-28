@@ -20,7 +20,7 @@ from app.schemas.crew import (
     SalesAnalysisTaskOutput,
     ValidationTaskOutput,
 )
-from app.services.crew_orchestrator import CrewExecutionDisabled, CrewOrchestrator
+from app.services.crew_orchestrator import CrewOrchestrator
 from app.tasks.grocery_workflow import WORKFLOW_TASK_SPECS, create_grocery_task_registry
 from app.tasks.registry import TaskRegistry, TaskRegistryError, TaskSpec
 from app.tools.crewai_registry import (
@@ -80,11 +80,11 @@ class WorkflowRegistrationTests(unittest.TestCase):
         with self.assertRaisesRegex(TaskRegistryError, "registered earlier"):
             registry.build({"sales_analysis": object(), "inventory": object()})
 
-    def test_orchestrator_keeps_llm_execution_disabled(self):
+    def test_orchestrator_rejects_missing_user_context_before_building_crew(self):
         factory = MagicMock()
         orchestrator = CrewOrchestrator(crew_factory=factory)
-        with self.assertRaises(CrewExecutionDisabled):
-            orchestrator.run(CurrentUser("u1", None, Role.STAFF, object()), MagicMock())
+        with self.assertRaises(PermissionError):
+            orchestrator.run(CurrentUser("u1", None, Role.STAFF), MagicMock())
         factory.build.assert_not_called()
 
 
